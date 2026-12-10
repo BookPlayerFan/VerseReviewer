@@ -268,8 +268,8 @@
       if (!prev || typeof prev !== "object" || (prev.b === now.b && prev.s === now.s)) return null;
       return { build: now.b, srv: now.s };
     }
-    var SHELL_VERSION = "3.5.26";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
-    var SHELL_BUILD = "shell-72";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
+    var SHELL_VERSION = "3.8.29";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
+    var SHELL_BUILD = "shell-73";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
     function shellInfo(updated) {
       var first = 0, key = false, works = false;
       try { first = Number(localStorage.getItem("vrb_first")) || 0; key = !!localStorage.getItem("vrb_key"); works = true; } catch (e) {}
@@ -277,13 +277,23 @@
     }
     // ───── direct mode ─────
     // One call through the front door: POST {op:'api', key, name, args} as plain text (no "may I" round first). Resolves with the result.
+    // (owner, 10 Dec: a review and a place note sat "sending now" for many minutes while Google answered other callers at once) no call waits forever:
+    // one with no answer in its time is given up on as a lost signal ("timed out"), and the app sends it again (Google knows a resend by its id).
+    // Claude's jobs, an install and the big copies get longer.
+    var CALL_LONG = { drawPrompt: 1, retryPlan: 1, addPastedVerse: 1, installUpdate: 1, keptAll: 1, logCopy: 1, getVerseContext: 1, getVerseHook: 1, getVersePicture: 1, appPage: 1, getVerseList: 1 };
     function directCall(name, args, signal) {   // signal (4.6.21): the start page's own first load can give up (an AbortController's)
       var key = ""; try { key = localStorage.getItem("vrb_key") || ""; } catch (e) {}
       var opt = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow",
         body: JSON.stringify({ op: "api", key: key, name: name, args: Array.isArray(args) ? args : [] }) };
+      var ctl = null, tm = 0, late = false;
       if (signal) opt.signal = signal;
+      else if (typeof AbortController === "function") {
+        ctl = new AbortController(); opt.signal = ctl.signal;
+        tm = setTimeout(function() { late = true; try { ctl.abort(); } catch (e) {} }, CALL_LONG[name] ? 180000 : 45000);
+      }
       return fetch(APP_URL, opt)
-        .then(function(r) { return r.text(); })
+        .then(function(r) { return r.text(); }, function(e) { if (late) throw new Error("Request timed out: no answer from Google"); throw e; })
+        .then(function(t) { clearTimeout(tm); return t; }, function(e) { clearTimeout(tm); throw e; })
         .then(function(t) {
           var j = null; try { j = JSON.parse(t); } catch (e) {}
           if (!j) throw new Error("The server sent something unexpected.");
@@ -405,6 +415,13 @@
       swapWanted = true;
       prefetchFetch();
     }
+    // (owner, 10 Dec) the app page as it was when this iPhone build was made (the TestFlight build writes app-bundle.json beside this page)
+    function bundledApp() {
+      try {
+        return fetch("app-bundle.json", { cache: "no-store" }).then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(j) { return j && typeof j.tpl === "string" && j.tpl ? { tpl: j.tpl, sig: String(j.sig || ""), bundled: 1 } : null; }, function() { return null; });
+      } catch (e) { return Promise.resolve(null); }
+    }
     function directLoad(fresh, want) {
       if (fresh && directShown) { prefetchSwap(want); return; }   // 3.0.1: a page is up: the new one comes in behind it
       directShown = false;
@@ -416,7 +433,13 @@
         appSource = null;   // a reminder tapped while the new page loads waits for it (pendingGo), not sent to the emptied frame
       }
       var savedPend = false, held = null;
-      var saved = Promise.all([VRDB.get("app"), VRDB.get("session"), VRDB.verses().catch(function() { return []; })]).then(function(r) {
+      var saved = Promise.all([VRDB.get("app").catch(function() { return null; }), VRDB.get("session"), VRDB.verses().catch(function() { return []; })]).then(function(r) {
+        var p = r[0], ss = r[1], rows = r[2];
+        // (owner, 10 Dec: "bulletproof this to have the local database be functional on its own") no page kept yet (a fresh install): the copy built into
+        // the app, when there is a day or a list to show on it (kept, or brought back from iCloud); Google's page replaces it once it answers
+        if (!(p && p.tpl) && (ss || (rows && rows.length))) return bundledApp().then(function(b) { return [b, ss, rows]; });
+        return [p, ss, rows];
+      }).then(function(r) {
         var p = r[0], ss = r[1], rows = r[2];
         // the phone's saved day when it is today's, or has saves still to send (3.10 step 3: they go out on it first); a new day with a complete verse list:
         // the app builds today's deck itself (3.11). phonePage does both (review, 6 Nov: one copy of the rule).
@@ -695,12 +718,16 @@
     function saveOutbox(items) {
       try {
         var clean = [];
-        (Array.isArray(items) ? items : []).slice(0, 20).forEach(function(it) {
+        // (owner, 10 Dec, the phone-first stress test) every press kept whole (it kept the first 20, with only h / s / p / v of their extras: a replayed
+        // press lost the phone's own answer and its hints); up to 400, each at most 4 KB
+        (Array.isArray(items) ? items : []).slice(0, 400).forEach(function(it) {
           if (!it || typeof it.ref !== "string" || !it.ref || it.ref.length > 120) return;
           if (it.action !== "press" && it.action !== "miss" && it.action !== "review" && it.action !== "skip" && it.action !== "again") return;   // a Lock Miss (Repeat) and a Review are presses too
           var rep = Number(it.rep);   // a Lock card's rep is 0 before its first pass: 0 must stay 0, or the replayed press is refused as out of date
-          var x = it.x && typeof it.x === "object" ? { h: Number(it.x.h) || 0, s: Number(it.x.s) || 0, p: Number(it.x.p) || 0, v: Number(it.x.v) || 0 } : null;   // v: 3 = a 3.0 press
-          clean.push({ ref: it.ref, action: it.action, rep: isFinite(rep) && rep >= 0 ? rep : 1, promote: it.promote === true, id: String(it.id || "").slice(0, 40), at: Number(it.at) || 0, x: x });
+          var c = null; try { var j = JSON.stringify(it); if (j.length <= 4096) c = JSON.parse(j); } catch (e) {}
+          if (!c) { var x = it.x && typeof it.x === "object" ? { h: it.x.h, s: Number(it.x.s) || 0, p: Number(it.x.p) || 0, v: Number(it.x.v) || 0 } : null; c = { ref: it.ref, action: it.action, promote: it.promote === true, id: it.id, at: it.at, x: x }; }
+          c.rep = isFinite(rep) && rep >= 0 ? rep : 1; c.promote = it.promote === true; c.id = String(it.id || "").slice(0, 40); c.at = Number(it.at) || 0;
+          clean.push(c);
         });
         if (clean.length) localStorage.setItem("vrb_outbox", JSON.stringify(clean)); else localStorage.removeItem("vrb_outbox");
         dbMirror("outbox", clean);
