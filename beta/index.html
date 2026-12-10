@@ -268,8 +268,8 @@
       if (!prev || typeof prev !== "object" || (prev.b === now.b && prev.s === now.s)) return null;
       return { build: now.b, srv: now.s };
     }
-    var SHELL_VERSION = "3.8.29";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
-    var SHELL_BUILD = "shell-73";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
+    var SHELL_VERSION = "3.8.31";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
+    var SHELL_BUILD = "shell-74";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
     function shellInfo(updated) {
       var first = 0, key = false, works = false;
       try { first = Number(localStorage.getItem("vrb_first")) || 0; key = !!localStorage.getItem("vrb_key"); works = true; } catch (e) {}
@@ -302,6 +302,24 @@
         });
     }
     window.directCall = directCall;   // the app page's calls (the shim passes no signal: they are never given up on here)
+    // (owner, 10 Dec: "yes" to app updates through Cloudflare) the app page from the app's own Cloudflare service first (/publish sends it there); Google's,
+    // as before, when the service has none, does not answer in 6 s, or has an older one than the app asked for (want: its build). Only on a phone that keeps
+    // a day or a verse list of its own (the service has no day to hand in: a fresh install opens on Google's)
+    var CLOUD_URL = "https://verse-review.zjhunt-b47.workers.dev", CLOUD_PAGE_MS = 6000;
+    function cloudPage(have, want) {
+      var key = ""; try { key = localStorage.getItem("vrb_key") || ""; } catch (e) {}
+      if (!key || typeof fetch !== "function" || typeof AbortController !== "function") return Promise.resolve(null);
+      var ctl = new AbortController(), tm = setTimeout(function() { try { ctl.abort(); } catch (e) {} }, CLOUD_PAGE_MS);
+      return fetch(CLOUD_URL + "/api", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ key: key, name: "appPage", args: [have || ""] }), signal: ctl.signal })
+        .then(function(r) { return r.json(); })
+        .then(function(j) {
+          clearTimeout(tm);
+          var p = j && j.ok ? j.result : null;
+          if (!p || !p.sig || !(p.same || (typeof p.tpl === "string" && p.tpl))) return null;
+          if (want && p.tpl && tplBuild(p.tpl) < want) return null;
+          p.cf = 1; return p;
+        }, function() { clearTimeout(tm); return null; });
+    }
     // The app only ever calls the server through google.script.run (its srv() wraps it); here that is a small stand-in sending each call through directCall.
     var DIRECT_SHIM = '<script>(function(){var P=window.parent;function run(s,f){var o={withSuccessHandler:function(h){return run(h,f);},withFailureHandler:function(h){return run(s,h);},withUserObject:function(){return o;},' +
       'api:function(k,name,args){P.directCall(name,args).then(function(r){if(s)s(r);},function(e){if(f)f(e);});}};return o;}window.google={script:{run:run(null,null)}};window.__vrDirect=1;})();<\/script>';
@@ -372,7 +390,7 @@
       prefetching = true;
       var ctl = null; try { ctl = new AbortController(); } catch (e) {}
       var giveUp = setTimeout(function() { if (ctl) ctl.abort(); }, 45000);
-      directCall("appPage", ["parts"], ctl && ctl.signal).then(function(r) {
+      cloudPage("", swapWanted ? swapWant : 0).then(function(c) { return c && c.tpl ? c : directCall("appPage", ["parts"], ctl && ctl.signal); }).then(function(r) {
         clearTimeout(giveUp);
         if (!r || !r.tpl) throw new Error("no page");
         return VRDB.set("app", { tpl: r.tpl, at: Date.now(), srv: r.srv, ver: r.ver, sig: r.sig }).catch(function() {}).then(function() {
@@ -432,7 +450,7 @@
         appFrameReady = null; appGen++;
         appSource = null;   // a reminder tapped while the new page loads waits for it (pendingGo), not sent to the emptied frame
       }
-      var savedPend = false, held = null;
+      var savedPend = false, held = null, own = null;
       var saved = Promise.all([VRDB.get("app").catch(function() { return null; }), VRDB.get("session"), VRDB.verses().catch(function() { return []; })]).then(function(r) {
         var p = r[0], ss = r[1], rows = r[2];
         // (owner, 10 Dec: "bulletproof this to have the local database be functional on its own") no page kept yet (a fresh install): the copy built into
@@ -441,6 +459,7 @@
         return [p, ss, rows];
       }).then(function(r) {
         var p = r[0], ss = r[1], rows = r[2];
+        own = ss || (rows && rows.length) ? { ss: ss, rows: rows } : null;
         // the phone's saved day when it is today's, or has saves still to send (3.10 step 3: they go out on it first); a new day with a complete verse list:
         // the app builds today's deck itself (3.11). phonePage does both (review, 6 Nov: one copy of the rule).
         if (p && p.tpl && !directShown) {
@@ -454,13 +473,18 @@
       var giveUp = setTimeout(function() { if (!directShown && ctl) ctl.abort(); }, LOAD_GIVE_UP_MS);
       // (owner, 23 Nov, review S4) the saved page's sig goes with the ask: when Google's page is the same, it answers { same } instead of the whole page again
       saved.then(function(p) {
-        return directCall("appPage", p && p.tpl && p.sig ? ["parts", p.sig] : ["parts"], ctl && ctl.signal).then(function(r) { if (r && r.same && p && p.tpl) { r.tpl = p.tpl; r.kept = true; } return r; });
+        return (own ? cloudPage(p && p.tpl && p.sig ? p.sig : "") : Promise.resolve(null)).then(function(c) {
+          if (c && c.same && p && p.tpl) { c.tpl = p.tpl; c.kept = true; }
+          if (c && c.tpl) return c;
+          return directCall("appPage", p && p.tpl && p.sig ? ["parts", p.sig] : ["parts"], ctl && ctl.signal).then(function(r) { if (r && r.same && p && p.tpl) { r.tpl = p.tpl; r.kept = true; } return r; });
+        });
       }).then(function(r) {
         clearTimeout(giveUp);
         if (!r || !r.tpl) throw new Error("The server sent something unexpected.");
         if (!r.kept) VRDB.set("app", { tpl: r.tpl, at: Date.now(), srv: r.srv, ver: r.ver, sig: r.sig }).catch(function() {});   // (not saved again when it is the same)
         try { var b = JSON.parse(r.boot); if (b && b.session && !appSavedSession && !savedPend) { b.session.skew = typeof b.session.serverNow === "number" ? b.session.serverNow - Date.now() : 0; b.session.savedAt = Date.now(); VRDB.set("session", { s: b.session, day: localDay(), at: Date.now() }).catch(function() {}); } } catch (e) {}   // 3.19.2
-        var page = composePage(r.tpl, (function() { try { var b = JSON.parse(r.boot); return b && b.session ? JSON.stringify(b.session) : null; } catch (e) { return null; } })());
+        // (owner, 10 Dec) the service's page comes with no day: the phone's own, as a normal open builds it
+        var page = r.cf ? phonePage(r.tpl, own && own.ss, own && own.rows).page : composePage(r.tpl, (function() { try { var b = JSON.parse(r.boot); return b && b.session ? JSON.stringify(b.session) : null; } catch (e) { return null; } })());
         // the server's copy takes over unless you have started using the saved one, or saves made on the phone are still on their way (the phone is ahead).
         // 3.18.1: when the page itself is the same one, only the day is handed in (no reload of the whole page, which showed as a second load)
         saved.then(function(p) {
