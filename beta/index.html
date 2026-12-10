@@ -6,10 +6,8 @@
   <title>VR Beta</title>
 
   <!-- Preconnect & Prefetch Hints -->
-  <link rel="preconnect" href="https://script.google.com" crossorigin>
-  <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
-  <link rel="dns-prefetch" href="https://script.google.com">
-  <link rel="dns-prefetch" href="https://script.googleusercontent.com">
+  <link rel="preconnect" href="https://verse-review.zjhunt-b47.workers.dev" crossorigin>
+  <link rel="dns-prefetch" href="https://verse-review.zjhunt-b47.workers.dev">
 
   <!-- iOS Icons -->
   <link rel="apple-touch-icon" sizes="180x180" href="https://bookplayerfan.github.io/VerseReviewer/beta/icon.png?v=1">
@@ -145,9 +143,9 @@
   </div>
 
   <script>
-    var APP_URL = "https://script.google.com/macros/s/AKfycbwVa9nlRY4PWJDLNB6tE0ZaeGPTJthu8bQ5cerEySfFXYqH3zjDdGsbfSoov0gLN-5o/exec";
-    // 3.10 direct mode: the app runs straight in this page's own frame (no Google frames); its page comes from the server's front door and is kept
-    // in this phone's database, and every call it makes goes through the front door with the access key (kept on this phone only, never in this public file).
+    // (owner, 10 Dec: "I just want done with Google") the app's own Cloudflare service: the app page comes from here (and is kept in this phone's
+    // database), with the access key (kept on this phone only, never in this public file). This page holds no Google address.
+    var CLOUD_URL = "https://verse-review.zjhunt-b47.workers.dev";
     var IN_APP = false;   // 4.6.21: true in the iPhone app's copy (build_shell.py sets it)
     // When this icon first opened, so the status readout can show whether its saved data ever got wiped (a wipe starts the date over).
     try { if (!localStorage.getItem("vrb_first")) localStorage.setItem("vrb_first", String(Date.now())); } catch (e) {}
@@ -268,14 +266,19 @@
       if (!prev || typeof prev !== "object" || (prev.b === now.b && prev.s === now.s)) return null;
       return { build: now.b, srv: now.s };
     }
-    var SHELL_VERSION = "3.8.31";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
-    var SHELL_BUILD = "shell-74";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
+    var SHELL_VERSION = "3.8.33";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
+    var SHELL_BUILD = "shell-75";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
     function shellInfo(updated) {
       var first = 0, key = false, works = false;
       try { first = Number(localStorage.getItem("vrb_first")) || 0; key = !!localStorage.getItem("vrb_key"); works = true; } catch (e) {}
       return { type: "VR_SHELL", sv: SHELL_BUILD, ver: SHELL_VERSION, wl: loadWaitLog(), ws: loadWaits(), first: first, key: key, works: works, vl: loadVl(), pills: loadPills(), updated: updated || null, db: dbInfo };
     }
     // ───── direct mode ─────
+    // (owner, 10 Dec, Google off) the app page's calls to Google, while it still makes any, go to the address the app page hands over (vrGasUrl; kept
+    // for the next open, so a page kept from before still reaches it). Once the app runs Google's code on the phone it hands over none ("") and calls
+    // nothing here. This page itself never calls Google.
+    function gasUrl() { var u = ""; try { u = localStorage.getItem("vrb_gasurl") || ""; } catch (e) {} return /^https:\/\/[\w.-]+\/[\w\/.-]+$/.test(u) ? u : ""; }
+    window.vrGasUrl = function(u) { try { if (typeof u === "string" && (u === "" || /^https:\/\/[\w.-]+\/[\w\/.-]+$/.test(u))) { if (u) localStorage.setItem("vrb_gasurl", u); else localStorage.removeItem("vrb_gasurl"); } } catch (e) {} };
     // One call through the front door: POST {op:'api', key, name, args} as plain text (no "may I" round first). Resolves with the result.
     // (owner, 10 Dec: a review and a place note sat "sending now" for many minutes while Google answered other callers at once) no call waits forever:
     // one with no answer in its time is given up on as a lost signal ("timed out"), and the app sends it again (Google knows a resend by its id).
@@ -283,6 +286,8 @@
     var CALL_LONG = { drawPrompt: 1, retryPlan: 1, addPastedVerse: 1, installUpdate: 1, keptAll: 1, logCopy: 1, getVerseContext: 1, getVerseHook: 1, getVersePicture: 1, appPage: 1, getVerseList: 1 };
     function directCall(name, args, signal) {   // signal (4.6.21): the start page's own first load can give up (an AbortController's)
       var key = ""; try { key = localStorage.getItem("vrb_key") || ""; } catch (e) {}
+      var url = gasUrl();
+      if (!url) return Promise.reject(new Error("Google is off for this app"));
       var opt = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow",
         body: JSON.stringify({ op: "api", key: key, name: name, args: Array.isArray(args) ? args : [] }) };
       var ctl = null, tm = 0, late = false;
@@ -291,7 +296,7 @@
         ctl = new AbortController(); opt.signal = ctl.signal;
         tm = setTimeout(function() { late = true; try { ctl.abort(); } catch (e) {} }, CALL_LONG[name] ? 180000 : 45000);
       }
-      return fetch(APP_URL, opt)
+      return fetch(url, opt)
         .then(function(r) { return r.text(); }, function(e) { if (late) throw new Error("Request timed out: no answer from Google"); throw e; })
         .then(function(t) { clearTimeout(tm); return t; }, function(e) { clearTimeout(tm); throw e; })
         .then(function(t) {
@@ -302,23 +307,25 @@
         });
     }
     window.directCall = directCall;   // the app page's calls (the shim passes no signal: they are never given up on here)
-    // (owner, 10 Dec: "yes" to app updates through Cloudflare) the app page from the app's own Cloudflare service first (/publish sends it there); Google's,
-    // as before, when the service has none, does not answer in 6 s, or has an older one than the app asked for (want: its build). Only on a phone that keeps
-    // a day or a verse list of its own (the service has no day to hand in: a fresh install opens on Google's)
-    var CLOUD_URL = "https://verse-review.zjhunt-b47.workers.dev", CLOUD_PAGE_MS = 6000;
-    function cloudPage(have, want) {
+    // (owner, 10 Dec: "yes" to app updates through Cloudflare; Google off) the app page comes only from the app's own Cloudflare service (/publish sends it
+    // there), never from Google: { tpl, sig, ver, srv }, or { same } when it is the page kept here (have: its sig). Anything else: { err } (no page, no
+    // signal, or "time" when it took longer than ms), { auth } (no key, or a key the service refuses), { old } (older than the build wanted).
+    var CLOUD_PAGE_MS = 6000;
+    function cloudPage(have, want, ms) {
       var key = ""; try { key = localStorage.getItem("vrb_key") || ""; } catch (e) {}
-      if (!key || typeof fetch !== "function" || typeof AbortController !== "function") return Promise.resolve(null);
-      var ctl = new AbortController(), tm = setTimeout(function() { try { ctl.abort(); } catch (e) {} }, CLOUD_PAGE_MS);
+      if (!key) return Promise.resolve({ auth: 1 });
+      if (typeof fetch !== "function" || typeof AbortController !== "function") return Promise.resolve({ err: "old browser" });
+      var ctl = new AbortController(), late = false, tm = setTimeout(function() { late = true; try { ctl.abort(); } catch (e) {} }, ms || CLOUD_PAGE_MS);
       return fetch(CLOUD_URL + "/api", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ key: key, name: "appPage", args: [have || ""] }), signal: ctl.signal })
         .then(function(r) { return r.json(); })
         .then(function(j) {
           clearTimeout(tm);
+          if (j && !j.ok && /Access key/.test(j.error || "")) return { auth: 1 };
           var p = j && j.ok ? j.result : null;
-          if (!p || !p.sig || !(p.same || (typeof p.tpl === "string" && p.tpl))) return null;
-          if (want && p.tpl && tplBuild(p.tpl) < want) return null;
+          if (!p || !p.sig || !(p.same || (typeof p.tpl === "string" && p.tpl))) return { err: p && p.none ? "no page" : "unexpected" };
+          if (want && p.tpl && tplBuild(p.tpl) < want) return { old: 1 };
           p.cf = 1; return p;
-        }, function() { clearTimeout(tm); return null; });
+        }, function(e) { clearTimeout(tm); return { err: late ? "time" : String(e && e.message || e).slice(0, 80) }; });
     }
     // The app only ever calls the server through google.script.run (its srv() wraps it); here that is a small stand-in sending each call through directCall.
     var DIRECT_SHIM = '<script>(function(){var P=window.parent;function run(s,f){var o={withSuccessHandler:function(h){return run(h,f);},withFailureHandler:function(h){return run(s,h);},withUserObject:function(){return o;},' +
@@ -329,17 +336,11 @@
       return head.test(html) ? html.replace(head, function(m) { return m + add; }) : add + html;
     }
     var directShown = false, directTouched = false;
-    var freshDay = null, appFrameReady = null, appSavedSession = false, newerClient = 0;
+    var appFrameReady = null, newerClient = 0;
     function sendNewer() {
       if (!newerClient || !appFrameReady) return;
       try { appFrameReady.postMessage({ type: "VR_NEWER", client: newerClient }, appOrigin); } catch (e) {}
       newerClient = 0;
-    }
-    function sendFresh() {
-      if (freshDay && (directTouched || appBusy)) { freshDay = null; return; }   // 3.19.2: in use: the app catches up by itself (a day kept for later could be older by then)
-      if (!freshDay || !appFrameReady) return;
-      try { appFrameReady.postMessage({ type: "VR_FRESH", s: freshDay }, appOrigin); } catch (e) {}
-      freshDay = null;
     }
     function directShow(page) {
       appFrameReady = null; appGen++;
@@ -367,7 +368,7 @@
     // fresh (4.6.21): an update reload: the saved copy is not shown first (it would be replaced a moment later, so the page loaded twice); it is used
     // only if the server cannot be reached, or when saves made on the phone are still waiting (they go out on the saved day first)
     var LOAD_GIVE_UP_MS = 12000;
-    // 3.0.1 (user, 5 Nov): a new version is fetched BEHIND the page you are using: nothing is taken down and no spinner shows while Google answers (3-15 s).
+    // 3.0.1 (user, 5 Nov): a new version is fetched BEHIND the page you are using: nothing is taken down and no spinner shows while it comes.
     // Once the new page is in and saved on the phone, it takes over the way a normal open does (the saved page with the phone's own saved day), as soon as
     // nothing is waiting to save. If the fetch fails, the page you have stays up (the app asks again later by itself).
     var prefetching = false;
@@ -388,21 +389,22 @@
     function prefetchFetch() {
       if (prefetching) return;
       prefetching = true;
-      var ctl = null; try { ctl = new AbortController(); } catch (e) {}
-      var giveUp = setTimeout(function() { if (ctl) ctl.abort(); }, 45000);
-      cloudPage("", swapWanted ? swapWant : 0).then(function(c) { return c && c.tpl ? c : directCall("appPage", ["parts"], ctl && ctl.signal); }).then(function(r) {
-        clearTimeout(giveUp);
-        if (!r || !r.tpl) throw new Error("no page");
+      cloudPage("", swapWanted ? swapWant : 0, 45000).then(function(r) {
+        if (!r || !r.tpl) throw new Error(r && r.old ? "old" : "no page");
         return VRDB.set("app", { tpl: r.tpl, at: Date.now(), srv: r.srv, ver: r.ver, sig: r.sig }).catch(function() {}).then(function() {
           prefetching = false;
-          prefetched = { r: r, at: Date.now(), fresh: swapWanted };
+          prefetched = { r: r, at: Date.now() };
           if (swapWanted) {
-            // 3.0.9 (review): Google can still hand back the old page for a minute after an install: ask again (4 tries, 8 s apart) rather than swap in the same page
             if (swapWant && tplBuild(r.tpl) < swapWant) { prefetched = null; if (++swapTries < 4) { setTimeout(prefetchFetch, 8000); return; } swapFail("old"); return; }
             doSwap();
           }
         });
-      }).catch(function() { clearTimeout(giveUp); prefetching = false; if (swapWanted) swapFail("net"); });
+      }).catch(function(e) {
+        prefetching = false;
+        // 3.0.9 (review): an install can reach the service a moment after the app was told: ask again (4 tries, 8 s apart) rather than swap in the same page
+        if (swapWanted && e && e.message === "old") { if (++swapTries < 4) { setTimeout(prefetchFetch, 8000); return; } swapFail("old"); return; }
+        if (swapWanted) swapFail("net");
+      });
     }
     var swapSeq = 0, swapping = false;   // review (6 Nov): one swap at a time: a newer reload ask replaces a swap still waiting for the app to be idle
     function doSwap() {
@@ -412,22 +414,14 @@
         if (seq !== swapSeq) return;
         swapping = false;
         Promise.all([VRDB.get("session"), VRDB.verses().catch(function() { return []; })]).then(function(x) {
-          var ss = x[0], pend = !!(ss && Array.isArray(ss.pend) && ss.pend.length), bs = null;
-          // 3.0.9 (review): a page fetched just now with nothing waiting to save comes in on the server's day (as a fresh load did), so a Reload still puts a phone
-          // copy that is out of step right; one fetched earlier (while What's new was up) or with saves waiting uses the phone's own saved day
-          if (pf.fresh && !pend) { try { var b = JSON.parse(r.boot); bs = b && b.session ? b.session : null; } catch (e) {} }
-          if (bs) {
-            bs.skew = typeof bs.serverNow === "number" ? bs.serverNow - (pf.at || Date.now()) : 0; bs.savedAt = Date.now();   // (owner, 23 Nov) from when Google answered (the swap can wait, the phone locked meanwhile)
-            VRDB.set("session", { s: bs, day: localDay(), at: Date.now() }).catch(function() {});
-            directShow(composePage(r.tpl, JSON.stringify(bs)));
-          } else directShow(phonePage(r.tpl, ss, x[1]).page);
+          directShow(phonePage(r.tpl, x[0], x[1]).page);   // (Google off) the service's page comes with no day: the phone's own, as a normal open builds it
         }, function() { directShow(composePage(r.tpl, null, null, null)); });
       }, 0, function() { if (seq === swapSeq) { swapping = false; swapFail("busy"); } });
     }
     function prefetchSwap(want) {
       swapSeq++; swapping = false;   // a swap still waiting from an earlier ask is replaced by this one
       swapWant = Number(want) || 0; swapTries = 0;
-      toApp({ type: "VR_SWAP_WAIT" });   // 3.0.9 (review): the app waits for the swap (Google takes 3-15 s) instead of saying "Couldn't load" after 3.5 s
+      toApp({ type: "VR_SWAP_WAIT" });   // 3.0.9 (review): the app waits for the swap instead of saying "Couldn't load" after 3.5 s
       if (prefetched && Date.now() - prefetched.at < 600000 && !(swapWant && tplBuild(prefetched.r.tpl) < swapWant)) { doSwap(); return; }   // fetched while What's new was up: in at once (when it is the page wanted)
       prefetched = null;
       swapWanted = true;
@@ -454,7 +448,7 @@
       var saved = Promise.all([VRDB.get("app").catch(function() { return null; }), VRDB.get("session"), VRDB.verses().catch(function() { return []; })]).then(function(r) {
         var p = r[0], ss = r[1], rows = r[2];
         // (owner, 10 Dec: "bulletproof this to have the local database be functional on its own") no page kept yet (a fresh install): the copy built into
-        // the app, when there is a day or a list to show on it (kept, or brought back from iCloud); Google's page replaces it once it answers
+        // the app, when there is a day or a list to show on it (kept, or brought back from iCloud); the service's page replaces it once it answers
         if (!(p && p.tpl) && (ss || (rows && rows.length))) return bundledApp().then(function(b) { return [b, ss, rows]; });
         return [p, ss, rows];
       }).then(function(r) {
@@ -468,30 +462,25 @@
         } else savedPend = !!(ss && Array.isArray(ss.pend) && ss.pend.length);
         return p;
       }, function() { return null; });
-      // 4.6.21 (B24): with nothing on screen yet, the server's answer is given up on after 12 s (then the saved copy, or Try again)
-      var ctl = null; try { ctl = new AbortController(); } catch (e) {}
-      var giveUp = setTimeout(function() { if (!directShown && ctl) ctl.abort(); }, LOAD_GIVE_UP_MS);
-      // (owner, 23 Nov, review S4) the saved page's sig goes with the ask: when Google's page is the same, it answers { same } instead of the whole page again
+      // 4.6.21 (B24): with nothing on screen yet, the service's answer is given up on after 12 s (then the saved copy, or Try again); 6 s when a page is up
+      // (owner, 23 Nov, review S4) the saved page's sig goes with the ask: when the service's page is the same, it answers { same } instead of the whole page again
       saved.then(function(p) {
-        return (own ? cloudPage(p && p.tpl && p.sig ? p.sig : "") : Promise.resolve(null)).then(function(c) {
-          if (c && c.same && p && p.tpl) { c.tpl = p.tpl; c.kept = true; }
+        return cloudPage(p && p.tpl && p.sig ? p.sig : "", 0, directShown ? CLOUD_PAGE_MS : LOAD_GIVE_UP_MS).then(function(c) {
+          if (c && c.same && p && p.tpl) { c.tpl = p.tpl; c.kept = !p.bundled; }   // (the copy built into the app is kept here once the service says it is current)
           if (c && c.tpl) return c;
-          return directCall("appPage", p && p.tpl && p.sig ? ["parts", p.sig] : ["parts"], ctl && ctl.signal).then(function(r) { if (r && r.same && p && p.tpl) { r.tpl = p.tpl; r.kept = true; } return r; });
+          var er = new Error(c && c.err === "time" ? "time" : c && c.err ? c.err : "The server sent something unexpected.");
+          if (c && c.auth) er.auth = true;
+          throw er;
         });
       }).then(function(r) {
-        clearTimeout(giveUp);
-        if (!r || !r.tpl) throw new Error("The server sent something unexpected.");
         if (!r.kept) VRDB.set("app", { tpl: r.tpl, at: Date.now(), srv: r.srv, ver: r.ver, sig: r.sig }).catch(function() {});   // (not saved again when it is the same)
-        try { var b = JSON.parse(r.boot); if (b && b.session && !appSavedSession && !savedPend) { b.session.skew = typeof b.session.serverNow === "number" ? b.session.serverNow - Date.now() : 0; b.session.savedAt = Date.now(); VRDB.set("session", { s: b.session, day: localDay(), at: Date.now() }).catch(function() {}); } } catch (e) {}   // 3.19.2
-        // (owner, 10 Dec) the service's page comes with no day: the phone's own, as a normal open builds it
-        var page = r.cf ? phonePage(r.tpl, own && own.ss, own && own.rows).page : composePage(r.tpl, (function() { try { var b = JSON.parse(r.boot); return b && b.session ? JSON.stringify(b.session) : null; } catch (e) { return null; } })());
-        // the server's copy takes over unless you have started using the saved one, or saves made on the phone are still on their way (the phone is ahead).
-        // 3.18.1: when the page itself is the same one, only the day is handed in (no reload of the whole page, which showed as a second load)
+        // (owner, 10 Dec) the service's page comes with no day: the phone's own, as a normal open builds it (a fresh install: none; the app page brings
+        // itself back from the service)
+        var page = phonePage(r.tpl, own && own.ss, own && own.rows).page;
+        // the service's copy takes over unless you have started using the saved one, or saves made on the phone are still on their way (the phone is ahead).
+        // 3.18.1: when the page itself is the same one, nothing is loaded again
         saved.then(function(p) {
-          if (directShown && p && p.tpl && p.tpl === r.tpl) {
-            try { var bs = JSON.parse(r.boot); if (bs && bs.session) { freshDay = bs.session; sendFresh(); } } catch (e) {}
-            return;
-          }
+          if (directShown && p && p.tpl && p.tpl === r.tpl) return;
           if (!directShown || (!directTouched && !savedPend && !appBusy)) directShow(page);
           else {   // 4.6.15: you had already started: tell the app at once that a newer page is in (it takes it over as soon as nothing is waiting to save)
             var nb = tplBuild(r.tpl);
@@ -499,12 +488,11 @@
           }
         });
       }).catch(function(e) {
-        clearTimeout(giveUp);
         saved.then(function() {
           if (directShown) return;   // the saved page is up and retries the server itself
           if (held) { directShow(held); return; }   // an update reload with no signal: the saved copy after all
           if (e && e.auth) { askKey(false); return; }
-          showLoadFail(e && e.name === "AbortError" ? "Verse Review took too long to answer." : "Check your connection" + (e && e.message && !/fetch|network|load failed/i.test(e.message) ? " (" + String(e.message).slice(0, 80) + ")" : "") + ".", false);
+          showLoadFail(e && e.message === "time" ? "Verse Review took too long to answer." : "Check your connection" + (e && e.message && !/fetch|network|load failed/i.test(e.message) ? " (" + String(e.message).slice(0, 80) + ")" : "") + ".", false);
         });
       });
     }
@@ -548,9 +536,9 @@
     }
     function loadApp(fresh, want) { directLoad(fresh === true, want); }
     loadApp();
-    // After an Install the app asks for a reload once Google serves the new page: ask the web app which page number it serves now (a tiny JSON answer), every 3 s,
-    // and reload once when it is the wanted one. A server that does not answer yet (the old version sends its page) counts as "not yet". If the check cannot be made
-    // at all here (blocked), or after 100 s, reload anyway; the app keeps retrying on its own if the page still comes back old.
+    // After an Install the app asks for a reload once the service has the new page: ask it which build it has now (pageInfo, a small JSON answer), every 3 s,
+    // and reload once when it is the wanted one. If the check cannot be made at all here (no signal), or after 100 s, reload anyway; the app keeps retrying
+    // on its own if the page still comes back old.
     // This page lives on GitHub Pages, and iOS keeps a home-screen app alive for days, so after a change here the phone could go on running the old copy (it did: the
     // quiet update check was missing for a day). At launch, and when you come back after half an hour away, ask GitHub for the current copy and, if its number is higher,
     // load it once. The same number is never tried twice within ten minutes, so a copy that is still cached cannot cause a loop.
@@ -605,17 +593,17 @@
       (function poll() {
         if (Date.now() - t0 > 100000) { done("timeout"); return; }
         polls++;
-        fetch(APP_URL + "?ping=1&_=" + Date.now(), { cache: "no-store" })
+        var key = ""; try { key = localStorage.getItem("vrb_key") || ""; } catch (e) {}
+        fetch(CLOUD_URL + "/api", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ key: key, name: "pageInfo", args: [] }), cache: "no-store" })
           .then(function(r) { return r.text(); })
           .then(function(tx) {
             var j = null; try { j = JSON.parse(tx); } catch (e) {}
-            if (j && j.ok && Number(j.client) >= n) { done("new"); return; }
+            if (j && j.ok && j.result && (Number(String(j.result.sync || "").replace(/\D/g, "")) || 0) >= n) { done("new"); return; }
             waitTimer = setTimeout(poll, 3000);
           }, function() {
             netFails++;
             if (netFails < 2) { waitTimer = setTimeout(poll, 1500); return; }
-            // The check cannot be made from here (blocked). Google can keep the old page for up to about a minute, so wait out most of that once
-            // instead of reloading at once and then again every few seconds.
+            // The check cannot be made from here (no signal): wait a while once instead of reloading at once and then again every few seconds.
             var left = Math.max(0, (window.VR_NET_WAIT_MS || 40000) - (Date.now() - t0));
             waitTimer = setTimeout(function() { done("net"); }, left);
           });
@@ -788,7 +776,7 @@
       } else if (d.type === 'VR_RELOAD') {
         // An automatic reload (the page saw a newer copy) happens at most once per minute, so a stuck old copy can only retry slowly, never spin;
         // a tap on "Update ready" or "Reload app" always goes through.
-        // During an update (the page says which newer build it wants) the minute does not apply: Google can hand back the old page right after an install, and the
+        // During an update (the page says which newer build it wants) the minute does not apply: the service can hand back the old page right after an install, and the
         // page's own retries would otherwise sit waiting for the minute to pass. Those reloads are capped on their own: six per wanted build within five minutes (the page itself spaces them 10 s apart).
         if (d.auto === true) {
           try {
@@ -813,19 +801,18 @@
       } else if (d.type === 'VR_BUSY') {
         appBusy = !!d.b;
       } else if (d.type === 'VR_SESSION') {
-        appSavedSession = true;
         // 3.10 instant deck: the app's current session (sent only when every save has landed), for the next open
         if (d.s && typeof d.s === "object" && typeof d.day === "string") VRDB.set("session", { s: d.s, day: d.day, at: Date.now(), pend: Array.isArray(d.pend) ? d.pend.slice(0, 200) : [], rowsOk: d.rowsOk === true }).catch(function() {});
       } else if (d.type === 'VR_OUTBOX') {
         saveOutbox(d.items);
       } else if (d.type === 'VR_READY') {
-        appFrameReady = e.source; keyDeclined = false; hideLoadFail(); sendFresh(); sendNewer();
+        appFrameReady = e.source; keyDeclined = false; hideLoadFail(); sendNewer();
         sendReplay(e.source);   // (the Learn presses kept here first, so the tab opens on the card as it now stands)
         sendGoto(e.source);
         try { e.source.postMessage(shellInfo(noteVersion(d.build, d.srv)), appOrigin); } catch (err) {}
         dismissSplash();
       } else if (d.type === 'VR_AUTH_REQUIRED') {
-        // 4.6.21: the app page says Google refused the access key: asked for again (once: not while the box is up, just after a new key, or after Cancel)
+        // 4.6.21: the app page says its access key was refused: asked for again (once: not while the box is up, just after a new key, or after Cancel)
         if (!keyDeclined && Date.now() - keyEnteredAt > KEY_QUIET_MS) askKey(true);
       }
     });
