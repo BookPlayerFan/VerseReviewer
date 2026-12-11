@@ -265,8 +265,8 @@
       if (!prev || typeof prev !== "object" || (prev.b === now.b && prev.s === now.s)) return null;
       return { build: now.b, srv: now.s };
     }
-    var SHELL_VERSION = "3.8.38";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
-    var SHELL_BUILD = "shell-76";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
+    var SHELL_VERSION = "3.8.41";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
+    var SHELL_BUILD = "shell-77";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
     function shellInfo(updated) {
       var first = 0, key = false, works = false;
       try { first = Number(localStorage.getItem("vr_first")) || 0; key = !!localStorage.getItem("vr_key"); works = true; } catch (e) {}
@@ -307,12 +307,53 @@
       try { appFrameReady.postMessage({ type: "VR_NEWER", client: newerClient }, appOrigin); } catch (e) {}
       newerClient = 0;
     }
-    function directShow(page) {
+    // (owner, 11 Dec: "it blinks white and then it goes back to the main page, then the what's new loads"; picked "Soft fade") a new version replacing
+    // the page you are looking at loads in a second frame, out of sight, while the old page stays on screen (stilled: its timers, network and events
+    // stop, as if it were gone, so it cannot save twice); once the new page has drawn (VR_DRAWN, with What's New already open) it fades in over the old
+    // one and the old frame goes. It used to replace the page in place, so the empty frame showed until the new page drew.
+    var REVEAL_MS = 250, revealing = null;
+    function stillFrame(fr) {
+      try {
+        var w = fr.contentWindow; if (!w) return;
+        var none = function() { return 0; };
+        var hi = w.setTimeout(none, 0); for (var i = 0; i <= hi + 20; i++) { w.clearTimeout(i); w.clearInterval(i); }
+        var rf = w.requestAnimationFrame ? w.requestAnimationFrame(none) : 0; for (var j = 0; j <= rf; j++) { try { w.cancelAnimationFrame(j); } catch (x) {} }
+        w.setTimeout = w.setInterval = w.requestAnimationFrame = none;
+        w.fetch = function() { return new Promise(function() {}); };
+        try { w.XMLHttpRequest.prototype.send = function() {}; } catch (x) {}
+        ["visibilitychange", "pagehide", "pageshow", "focus", "blur", "online", "offline", "storage", "message", "resize"].forEach(function(t) {
+          w.addEventListener(t, function(ev) { ev.stopImmediatePropagation(); }, true);
+        });
+      } catch (e) {}
+    }
+    function frameBehind(old) {
+      stillFrame(old);
+      old.id = "appFrameOld"; old.onload = null; old.style.pointerEvents = "none";
+      var f = document.createElement("iframe");
+      f.id = "appFrame"; f.setAttribute("allow", old.getAttribute("allow") || "");
+      f.style.opacity = "0"; f.style.pointerEvents = "none"; f.style.zIndex = "1";
+      old.parentNode.insertBefore(f, old.nextSibling);
+      if (revealing) { clearTimeout(revealing.t); clearTimeout(revealing.r); dropOld(revealing.old); }   // a swap still waiting: its old frame goes now
+      revealing = { f: f, old: old, t: setTimeout(reveal, 15000), r: 0 };   // a page that never says it drew shows anyway
+      return f;
+    }
+    function dropOld(old) { try { old.srcdoc = ""; if (old.parentNode) old.parentNode.removeChild(old); } catch (e) {} }
+    function reveal() {
+      var rv = revealing; if (!rv) return;
+      revealing = null; clearTimeout(rv.t); clearTimeout(rv.r);
+      var f = rv.f;
+      f.style.transition = "opacity " + REVEAL_MS + "ms ease";
+      f.offsetWidth;   // (the start, so the change to 1 fades)
+      f.style.opacity = "1"; f.style.pointerEvents = "";
+      setTimeout(function() { dropOld(rv.old); f.style.transition = ""; f.style.opacity = ""; f.style.zIndex = ""; }, REVEAL_MS + 30);
+    }
+    function directShow(page, behind) {
       appFrameReady = null; appGen++;
       // 3.19.2: a link tapped just before the page was replaced goes to the new one. Review (6 Nov): only a link not yet handed over (sent: false), so a
       // reminder, the widget's "current" or a tab link is never acted on twice when an update reload follows a launch
       try { appSource = null; if (lastGo && !lastGo.sent && Date.now() - lastGo.at < 15000 && !pendingGo) { pendingGo = lastGo.tab; pendingRef = typeof lastGo.ref === "string" ? lastGo.ref : null; } } catch (e) {}
       var f = document.getElementById("appFrame");
+      if (behind && directShown && f && f.contentWindow && !document.hidden) f = frameBehind(f);
       directShown = true; directTouched = false;
       f.onload = function() { try { ["pointerdown", "keydown"].forEach(function(ev) { f.contentWindow.addEventListener(ev, function() { directTouched = true; }, { capture: true, once: true }); }); } catch (e) {} };
       f.removeAttribute("src");
@@ -379,8 +420,8 @@
         if (seq !== swapSeq) return;
         swapping = false;
         Promise.all([VRDB.get("session"), VRDB.verses().catch(function() { return []; })]).then(function(x) {
-          directShow(phonePage(r.tpl, x[0], x[1]).page);   // (Google off) the service's page comes with no day: the phone's own, as a normal open builds it
-        }, function() { directShow(composePage(r.tpl, null, null, null)); });
+          directShow(phonePage(r.tpl, x[0], x[1]).page, true);   // (Google off) the service's page comes with no day: the phone's own, as a normal open builds it
+        }, function() { directShow(composePage(r.tpl, null, null, null), true); });
       }, 0, function() { if (seq === swapSeq) { swapping = false; swapFail("busy"); } });
     }
     function prefetchSwap(want) {
@@ -446,7 +487,7 @@
         // 3.18.1: when the page itself is the same one, nothing is loaded again
         saved.then(function(p) {
           if (directShown && p && p.tpl && p.tpl === r.tpl) return;
-          if (!directShown || (!directTouched && !savedPend && !appBusy)) directShow(page);
+          if (!directShown || (!directTouched && !savedPend && !appBusy)) directShow(page, true);   // (owner, 11 Dec) a newer page at opening fades in over the kept one too
           else {   // 4.6.15: you had already started: tell the app at once that a newer page is in (it takes it over as soon as nothing is waiting to save)
             var nb = tplBuild(r.tpl);
             if (nb) { newerClient = nb; sendNewer(); }
@@ -761,6 +802,8 @@
         if (Number(d.wait) > 0) waitForBuild(Number(d.wait)); else loadApp(true, Number(d.want) || 0);   // 4.6.21: the new page only (the saved copy is not shown first)
       } else if (d.type === 'VR_WAKE_Q') {
         try { e.source.postMessage({ type: "VR_WAKEINFO", wk: wakeInfo() }, appOrigin); } catch (err) {}
+      } else if (d.type === 'VR_DRAWN') {
+        reveal();   // (owner, 11 Dec) the new page has drawn its first screen: it fades in
       } else if (d.type === 'VR_PREFETCH') {
         if (directShown) prefetchFetch();   // 3.0.5
       } else if (d.type === 'VR_BUSY') {
@@ -772,6 +815,7 @@
         saveOutbox(d.items);
       } else if (d.type === 'VR_READY') {
         appFrameReady = e.source; keyDeclined = false; hideLoadFail(); sendNewer();
+        if (revealing && !revealing.r) revealing.r = setTimeout(reveal, 700);   // (owner, 11 Dec) a page from before VR_DRAWN: shown a moment after it is ready
         sendReplay(e.source);   // (the Learn presses kept here first, so the tab opens on the card as it now stands)
         sendGoto(e.source);
         try { e.source.postMessage(shellInfo(noteVersion(d.build, d.srv)), appOrigin); } catch (err) {}
