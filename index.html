@@ -265,47 +265,15 @@
       if (!prev || typeof prev !== "object" || (prev.b === now.b && prev.s === now.s)) return null;
       return { build: now.b, srv: now.s };
     }
-    var SHELL_VERSION = "3.8.33";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
-    var SHELL_BUILD = "shell-75";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
+    var SHELL_VERSION = "3.8.38";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
+    var SHELL_BUILD = "shell-76";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
     function shellInfo(updated) {
       var first = 0, key = false, works = false;
       try { first = Number(localStorage.getItem("vr_first")) || 0; key = !!localStorage.getItem("vr_key"); works = true; } catch (e) {}
       return { type: "VR_SHELL", sv: SHELL_BUILD, ver: SHELL_VERSION, wl: loadWaitLog(), ws: loadWaits(), first: first, key: key, works: works, vl: loadVl(), pills: loadPills(), updated: updated || null, db: dbInfo };
     }
     // ───── direct mode ─────
-    // (owner, 10 Dec, Google off) the app page's calls to Google, while it still makes any, go to the address the app page hands over (vrGasUrl; kept
-    // for the next open, so a page kept from before still reaches it). Once the app runs Google's code on the phone it hands over none ("") and calls
-    // nothing here. This page itself never calls Google.
-    function gasUrl() { var u = ""; try { u = localStorage.getItem("vr_gasurl") || ""; } catch (e) {} return /^https:\/\/[\w.-]+\/[\w\/.-]+$/.test(u) ? u : ""; }
-    window.vrGasUrl = function(u) { try { if (typeof u === "string" && (u === "" || /^https:\/\/[\w.-]+\/[\w\/.-]+$/.test(u))) { if (u) localStorage.setItem("vr_gasurl", u); else localStorage.removeItem("vr_gasurl"); } } catch (e) {} };
-    // One call through the front door: POST {op:'api', key, name, args} as plain text (no "may I" round first). Resolves with the result.
-    // (owner, 10 Dec: a review and a place note sat "sending now" for many minutes while Google answered other callers at once) no call waits forever:
-    // one with no answer in its time is given up on as a lost signal ("timed out"), and the app sends it again (Google knows a resend by its id).
-    // Claude's jobs, an install and the big copies get longer.
-    var CALL_LONG = { drawPrompt: 1, retryPlan: 1, addPastedVerse: 1, installUpdate: 1, keptAll: 1, logCopy: 1, getVerseContext: 1, getVerseHook: 1, getVersePicture: 1, appPage: 1, getVerseList: 1 };
-    function directCall(name, args, signal) {   // signal (4.6.21): the start page's own first load can give up (an AbortController's)
-      var key = ""; try { key = localStorage.getItem("vr_key") || ""; } catch (e) {}
-      var url = gasUrl();
-      if (!url) return Promise.reject(new Error("Google is off for this app"));
-      var opt = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow",
-        body: JSON.stringify({ op: "api", key: key, name: name, args: Array.isArray(args) ? args : [] }) };
-      var ctl = null, tm = 0, late = false;
-      if (signal) opt.signal = signal;
-      else if (typeof AbortController === "function") {
-        ctl = new AbortController(); opt.signal = ctl.signal;
-        tm = setTimeout(function() { late = true; try { ctl.abort(); } catch (e) {} }, CALL_LONG[name] ? 180000 : 45000);
-      }
-      return fetch(url, opt)
-        .then(function(r) { return r.text(); }, function(e) { if (late) throw new Error("Request timed out: no answer from Google"); throw e; })
-        .then(function(t) { clearTimeout(tm); return t; }, function(e) { clearTimeout(tm); throw e; })
-        .then(function(t) {
-          var j = null; try { j = JSON.parse(t); } catch (e) {}
-          if (!j) throw new Error("The server sent something unexpected.");
-          if (!j.ok) { var er = new Error(j.error || "The server refused."); er.auth = /Access key/.test(j.error || ""); throw er; }
-          return j.result;
-        });
-    }
-    window.directCall = directCall;   // the app page's calls (the shim passes no signal: they are never given up on here)
+    // (owner, 11 Dec, Google leftovers 6) the app page's calls are all answered inside it, on the phone's own copy: this page calls nothing for it
     // (owner, 10 Dec: "yes" to app updates through Cloudflare; Google off) the app page comes only from the app's own Cloudflare service (/publish sends it
     // there), never from Google: { tpl, sig, ver, srv }, or { same } when it is the page kept here (have: its sig). Anything else: { err } (no page, no
     // signal, or "time" when it took longer than ms), { auth } (no key, or a key the service refuses), { old } (older than the build wanted).
@@ -326,9 +294,7 @@
           p.cf = 1; return p;
         }, function(e) { clearTimeout(tm); return { err: late ? "time" : String(e && e.message || e).slice(0, 80) }; });
     }
-    // The app only ever calls the server through google.script.run (its srv() wraps it); here that is a small stand-in sending each call through directCall.
-    var DIRECT_SHIM = '<script>(function(){var P=window.parent;function run(s,f){var o={withSuccessHandler:function(h){return run(h,f);},withFailureHandler:function(h){return run(s,h);},withUserObject:function(){return o;},' +
-      'api:function(k,name,args){P.directCall(name,args).then(function(r){if(s)s(r);},function(e){if(f)f(e);});}};return o;}window.google={script:{run:run(null,null)}};window.__vrDirect=1;})();<\/script>';
+    var DIRECT_SHIM = '<script>window.__vrDirect=1;<\/script>';   // tells the app page it runs here
     function directPrepare(html) {
       var head = /<head[^>]*>/i;
       var add = DIRECT_SHIM + (/name=["']viewport/i.test(html) ? "" : '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">');
