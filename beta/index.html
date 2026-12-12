@@ -82,8 +82,10 @@
       justify-content: center;
       z-index: 99999;
       pointer-events: none;
-      transition: opacity 0.25s ease;
     }
+    /* (owner, 11 Dec, fast-open review 181) no spinner unless an open takes over 1 s (.slow); the screen goes at once, no fade */
+    #splashScreen .spinner { visibility: hidden; }
+    #splashScreen.slow .spinner { visibility: visible; }
 
     .spinner {
       width: 34px;
@@ -266,8 +268,8 @@
       if (!prev || typeof prev !== "object" || (prev.b === now.b && prev.s === now.s)) return null;
       return { build: now.b, srv: now.s };
     }
-    var SHELL_VERSION = "3.8.41";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
-    var SHELL_BUILD = "shell-77";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
+    var SHELL_VERSION = "3.8.42";   // 3.5.1: the app version this page last changed in (the same numbers as the app; set at /publish when this page changes)
+    var SHELL_BUILD = "shell-78";   // this home-screen page's own number, shown in the status panel (an older copy cached on the phone has none)
     function shellInfo(updated) {
       var first = 0, key = false, works = false;
       try { first = Number(localStorage.getItem("vrb_first")) || 0; key = !!localStorage.getItem("vrb_key"); works = true; } catch (e) {}
@@ -718,19 +720,21 @@
     }
     document.addEventListener("visibilitychange", function() { wakeSync(); });   // review (6 Nov): through the name, so the iPhone glue's wrap (native keep-awake) runs too
 
-    var splashTimer = null, splashHideT = null;
+    // (owner, 11 Dec, fast-open review 181: "Yes, fix all 6 of group 2") the spinner shows only once an open has taken a second (a normal open draws its
+    // card in about 0.15 s, and the spinner only flashed), and the screen goes at once when the page is up, so the card just appears (it faded out over 0.25 s)
+    var splashTimer = null, splashSlowT = null, SPLASH_SLOW_MS = 1000;
+    function splashSlow() { var sp = document.getElementById("splashScreen"); if (sp && sp.style.display !== "none") sp.classList.add("slow"); }
+    splashSlowT = setTimeout(splashSlow, SPLASH_SLOW_MS);
     function showSplash() {   // 4.6.21: again, while a reload or a Try again waits for the page (taken away by its VR_READY, or after 15 s at most)
       var sp = document.getElementById("splashScreen"); if (!sp) return;
-      sp.style.display = ""; sp.style.opacity = "1";
-      clearTimeout(splashHideT); splashHideT = null;   // a fade-out still finishing must not hide it again
+      sp.style.display = ""; sp.classList.remove("slow");
+      clearTimeout(splashSlowT); splashSlowT = setTimeout(splashSlow, SPLASH_SLOW_MS);
       clearTimeout(splashTimer); splashTimer = setTimeout(dismissSplash, 15000);
     }
     function dismissSplash() {
-      const splash = document.getElementById('splashScreen');
-      if (splash && splash.style.display !== 'none') {
-        splash.style.opacity = '0';
-        clearTimeout(splashHideT); splashHideT = setTimeout(() => { splashHideT = null; if (splash.style.opacity === '0') splash.style.display = 'none'; }, 250);
-      }
+      var sp = document.getElementById("splashScreen"); if (!sp) return;
+      clearTimeout(splashSlowT); splashSlowT = null;
+      sp.style.display = "none"; sp.classList.remove("slow");
     }
 
     // Unsent New-card presses, kept here so closing the app before the server answers does not lose them.
